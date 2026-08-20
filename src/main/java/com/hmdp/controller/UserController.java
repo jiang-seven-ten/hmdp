@@ -38,22 +38,8 @@ public class UserController {
      */
     @PostMapping("code")
     public Result sendCode(@RequestParam("phone") String phone, HttpSession session) {
-        /*这里的HttpSession对象由Spring MVC自动传入,前端请求中有Session的话，就直接注入，没有的话
-        Tomcat会自动创建新的Session，并生成新的ID,再将Session注入给形参中,后端返回数据时，自动Set-cookie=新ID
-        */
-
-
-        if(RegexUtils.isPhoneInvalid(phone)){
-            return Result.fail("手机号格式无效");
-        }
-
-        String code = RandomUtil.randomNumbers(6);
-
-        session.setAttribute("code",code);
-
-        log.debug("发送验证码{}",code);
-
-        return Result.ok();
+        // 发送验证码并保存session
+        return userService.sendCode(phone,session);
     }
 
     /**
