@@ -71,9 +71,9 @@ public class UserController {
     public Result me(){
         // 获取当前登入用户并返回
         UserDTO userDTO = UserHolder.getUser();
+        log.info("登入校验 获取当前用户信息并返回 userDTO={}", userDTO);
         //是BeanUtil，没有s，这个是Hutool的工具类
-        User user = BeanUtil.copyProperties(userDTO, User.class);
-        return Result.ok(user);
+        return Result.ok(userDTO);
     }
 
     @GetMapping("/info/{id}")

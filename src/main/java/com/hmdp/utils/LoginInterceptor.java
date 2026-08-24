@@ -23,9 +23,7 @@ public class LoginInterceptor implements HandlerInterceptor {
             return false;
         }
 
-        UserDTO userDTO = new UserDTO();
-        BeanUtils.copyProperties(user, userDTO);
-        UserHolder.saveUser(userDTO);
+        UserHolder.saveUser((UserDTO) user);
 
         return true;
     }
