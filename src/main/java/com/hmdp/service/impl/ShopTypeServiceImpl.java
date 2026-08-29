@@ -1,5 +1,6 @@
 package com.hmdp.service.impl;
 
+import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.ShopType;
@@ -37,7 +38,7 @@ public class ShopTypeServiceImpl extends ServiceImpl<ShopTypeMapper, ShopType> i
         String shopTypeJson = stringredistemplate.opsForValue().get(key);
 
         //2.有了直接返回
-        if (shopTypeJson!=null){
+        if (StrUtil.isNotBlank(shopTypeJson) ){
             List<ShopType> shopTypeList = JSONUtil.toList(shopTypeJson, ShopType.class);
             return Result.ok(shopTypeList);
         }
