@@ -10,6 +10,7 @@ import com.hmdp.entity.Shop;
 import com.hmdp.mapper.ShopMapper;
 import com.hmdp.service.IShopService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.hmdp.utils.CacheClient;
 import com.hmdp.utils.GetRandomTtl;
 import com.hmdp.utils.RedisData;
 import lombok.extern.slf4j.Slf4j;
@@ -42,10 +43,10 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
     @Autowired
     private StringRedisTemplate stringRedisTemplate;
-
+    @Autowired
+    private CacheClient cacheClient;
 
     public static final ExecutorService CACHE_REBUILD_EXECUTOR = Executors.newFixedThreadPool(10);
-
 
     @Override
     public Result queryById(Long id) {
@@ -53,13 +54,46 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         //return queryByIdWithMutex(id);
 
         //缓存击穿-使用逻辑过期
-        Shop shop = queryWithLogicExpire(id);
+        //Shop shop = queryWithLogicExpire(id);
+
+        //Shop shop = cacheClient.getPathThrough(CACHE_SHOP_KEY,Shop.class,id,this::getById,CACHE_SHOP_TTL,TimeUnit.MINUTES);
+
+        Shop shop = cacheClient.queryWithLogicExpire(id,Shop.class,CACHE_SHOP_KEY,this::getById,CACHE_SHOP_TTL,TimeUnit.MINUTES);
+
         if(shop == null) {
-            return Result.fail("店铺不存在");
+            return Result.fail("(shop==null)店铺不存在");
         }
         return Result.ok(shop);
     }
 
+
+    @Override
+    @Transactional
+    //解决数据库与缓存数据不一致问题，使用双写
+    public Result update(Shop shop) {
+        log.info("更新店铺信息...");
+
+        Long id = shop.getId();
+        if(id==null){
+            return Result.fail("店铺id不能为空");
+        }
+
+        String key = CACHE_SHOP_KEY+id;
+
+        boolean b = updateById(shop);
+        if(!b){
+            return Result.fail("更新失败");
+        }
+        b = stringRedisTemplate.delete(key);
+        if(!b){
+            return Result.fail("删除缓存失败");
+        }
+        return Result.ok();
+    }
+
+
+
+/**
     //缓存击穿-使用互斥锁
     public Shop queryByIdWithMutex(Long id) {
         log.info("查询店铺信息... 缓存击穿 互斥锁");
@@ -132,6 +166,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
                 return null;
                 //return Result.fail("id是错的,数据库找不到店铺信息");
             }
+            log.info("走到这里了11");
             return null;
         }
 
@@ -232,30 +267,6 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     }
 
 
-    @Override
-    @Transactional
-    //解决数据库与缓存数据不一致问题，使用双写
-    public Result update(Shop shop) {
-        log.info("更新店铺信息...");
-
-        Long id = shop.getId();
-        if(id==null){
-            return Result.fail("店铺id不能为空");
-        }
-
-        String key = CACHE_SHOP_KEY+id;
-
-        boolean b = updateById(shop);
-        if(!b){
-            return Result.fail("更新失败");
-        }
-        b = stringRedisTemplate.delete(key);
-        if(!b){
-            return Result.fail("删除缓存失败");
-        }
-        return Result.ok();
-    }
-
 
     //从缓存获取数据，如果是不是null则返回。
     public Result getShopFromCache(String key){
@@ -280,5 +291,5 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         stringRedisTemplate.delete(key);
     }
 
-
+**/
 }
