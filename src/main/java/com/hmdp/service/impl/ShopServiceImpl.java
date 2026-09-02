@@ -53,20 +53,29 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         //return queryByIdWithMutex(id);
 
         //缓存击穿-使用逻辑过期
-        return queryWithLogicExpir(id);
-
+        Shop shop = queryWithLogicExpire(id);
+        if(shop == null) {
+            return Result.fail("店铺不存在");
+        }
+        return Result.ok(shop);
     }
 
-
-    public Result queryByIdWithMutex(Long id) {
+    //缓存击穿-使用互斥锁
+    public Shop queryByIdWithMutex(Long id) {
         log.info("查询店铺信息... 缓存击穿 互斥锁");
         String key = CACHE_SHOP_KEY+id;
         String lockKey = LOCK_SHOP_KEY + id;
         Shop shop = null;
 
+        //从缓存拿到数据之后，进行校验，将缓存有数据，和缓存数据为空字符串这两种情况返回。只有result==null时，代码才会继续执行
+        //从result对象中getErrorMsg或者getData要去看Result源码，弄清楚逻辑
         Result result = getShopFromCache(key);
         if(result!=null){
-            return result;
+            if(result.getErrorMsg() == null){
+                shop = (Shop) result.getData();
+                return shop;
+            }
+            return null;
         }
 
 
@@ -83,13 +92,17 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             //  ，就直接返回即可
             result = getShopFromCache(key);
             if(result!=null){
-                return result;
+                if(result.getErrorMsg() == null){
+                    shop = (Shop) result.getData();
+                    return shop;
+                }
+                return null;
             }
 
             shop = getById(id);
             if(shop==null){
                 stringRedisTemplate.opsForValue().set(key,"",CACHE_NULL_TTL,TimeUnit.MINUTES);
-                return Result.fail("店铺不存在");
+                return null;
             }
 
             stringRedisTemplate.opsForValue().set( key , JSONUtil.toJsonStr(shop) );
@@ -100,11 +113,12 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             unLock(lockKey);
         }
 
-        return Result.ok(shop);
+        return shop;
     }
 
 
-    public Result queryWithLogicExpir(Long id) {
+    //缓存击穿-使用逻辑过期
+    public Shop queryWithLogicExpire(Long id) {
         log.info("查询店铺信息...缓存击穿 逻辑过期");
         String key = CACHE_SHOP_KEY+id;
         String lockKey= LOCK_SHOP_KEY+id;
@@ -114,9 +128,11 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         if(StrUtil.isBlank(shopJson)){
             Shop shopByData = getById(id);
             if( shopByData == null ){
-                return Result.fail("id是错的,数据库找不到店铺信息");
+                log.info("id是错的,数据库找不到店铺信息");
+                return null;
+                //return Result.fail("id是错的,数据库找不到店铺信息");
             }
-            return Result.fail("店铺不存在");
+            return null;
         }
 
         RedisData redisData= JSONUtil.toBean(shopJson,RedisData.class);
@@ -125,7 +141,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
         //判断是否过期。缓存未过期，直接返回
         if(expireTime.isAfter(LocalDateTime.now())){
-            return Result.ok(shop);
+            return shop;
         }
 
         boolean b = tryLock(lockKey);
@@ -133,11 +149,13 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             log.info("缓存重建中..............");
             String lastShopJson = stringRedisTemplate.opsForValue().get(key);
             if(StrUtil.isNotBlank(lastShopJson)){
+                //缓存中数据不为空则说明重建成功(再看一下过期没)，将数据转为RedisData，然后取出data数据，返回即可
                 RedisData lastRedisData = JSONUtil.toBean(lastShopJson, RedisData.class);
 
                 if(lastRedisData.getExpireTime().isAfter(LocalDateTime.now())){
                     unLock(lockKey);
-                    return Result.ok(JSONUtil.toBean((JSONObject)lastRedisData.getData(),Shop.class));
+                    shop = JSONUtil.toBean((JSONObject)lastRedisData.getData(),Shop.class);
+                    return shop;
                 }
             }
 
@@ -154,12 +172,13 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             });
         }
 
-        return Result.ok(shop);
+        return shop;
     }
 
 
     public void saveShopToCache ( Long id , Long expirSeconds ){
         String key = CACHE_SHOP_KEY+id;
+
         Shop shop = getById(id);
 
 //        try {
@@ -182,7 +201,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
 
     //缓存穿透
-    public Result queryWithPathThrough(Long id) {
+    public Shop queryWithPathThrough(Long id) {
         log.info("查询店铺信息... 缓存穿透");
         String key = CACHE_SHOP_KEY+id;
         Shop shop = null;
@@ -192,20 +211,24 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         //2.redis中数据为空字符串，返回的是Result.fail("店铺不存在"),那么result不为null
         //3.redis中没有数据，返回的是null，那么result为null
         if(result!=null){
-            return result;
+            if(result.getErrorMsg() == null){
+                shop = (Shop) result.getData();
+                return shop;
+            }
+            return null;
         }
 
         shop = getById(id);
 
         if(shop==null){
             stringRedisTemplate.opsForValue().set(key,"",CACHE_NULL_TTL,TimeUnit.MINUTES);
-            return Result.fail("店铺不存在");
+            return null;
         }
 
         stringRedisTemplate.opsForValue().set(key , JSONUtil.toJsonStr(shop));
         stringRedisTemplate.expire(key,CACHE_SHOP_TTL, TimeUnit.MINUTES);
 
-        return Result.ok(shop);
+        return shop;
     }
 
 
@@ -232,6 +255,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         }
         return Result.ok();
     }
+
 
     //从缓存获取数据，如果是不是null则返回。
     public Result getShopFromCache(String key){
