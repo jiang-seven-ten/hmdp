@@ -76,6 +76,7 @@ public class CacheClient {
     }
 
 
+    //我们需要接收一个函数，由调用者传递，拿到这个对象之后，使用.apply(T)进行调用即可
     public <R,ID> R queryWithLogicExpire(
             ID id , Class<R> type , String keyPrefix , Function<ID,R> dbFallback , Long time , TimeUnit unit) {
 
@@ -95,6 +96,7 @@ public class CacheClient {
         }
 
         RedisData redisData= JSONUtil.toBean(json,RedisData.class);
+        //因为储存的是object,而我们需要返回什么是要调用者指定的，所以需要传入type参数
         R r = JSONUtil.toBean((JSONObject) redisData.getData(), type);
         LocalDateTime expireTime = redisData.getExpireTime();
 

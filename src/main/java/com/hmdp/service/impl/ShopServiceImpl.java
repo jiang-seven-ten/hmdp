@@ -58,6 +58,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
         //Shop shop = cacheClient.getPathThrough(CACHE_SHOP_KEY,Shop.class,id,this::getById,CACHE_SHOP_TTL,TimeUnit.MINUTES);
 
+        //传递函数时，使用方法引用这种方式，注意，我们传递的函数本质上也是对象，一个Function对象
         Shop shop = cacheClient.queryWithLogicExpire(id,Shop.class,CACHE_SHOP_KEY,this::getById,CACHE_SHOP_TTL,TimeUnit.MINUTES);
 
         if(shop == null) {
