@@ -27,6 +27,7 @@ public class RedisIdWorker {
         //返回的是自增的值.对应Redis的incr运算，返回自增后的value值，但是前提是value一定要是String类型的数字
         long cont = stringRedisTemplate.opsForValue().increment("icr:"+keyPrefix+":"+data);
 
+        //拼接返回
         return timestamp << COUNT_BITS | cont;
     }
 
