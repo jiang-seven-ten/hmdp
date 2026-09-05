@@ -11,6 +11,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.service.IVoucherService;
 import com.hmdp.utils.RedisIdWorker;
 import com.hmdp.utils.UserHolder;
+import org.springframework.aop.framework.AopContext;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,7 +37,6 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private RedisIdWorker redisIdWorker;
 
     @Override
-    @Transactional
     public Result seckillVoucher(Long voucherId) {
         SeckillVoucher seckillVoucher = seckillVoucherService.getById(voucherId);
         if(seckillVoucher.getBeginTime().isAfter(LocalDateTime.now())){
@@ -48,21 +48,52 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         if(seckillVoucher.getStock()<1){
             return Result.fail("库存不足");
         }
+
+        Long userId = UserHolder.getUser().getId();
+        //synchronized(obj) 锁的是对象实例的监视器（monitor），判断依据是对象引用（地址）是否相同
+        //toString底层是new 出来一个对象，多次请求就会new出来值相同但是地址不一样的对象，这是不同的锁，上锁会失效
+        //intern()函数会**把当前堆上这个 String 对象的引用，存入字符串池**，然后返回该引用。
+        synchronized (userId.toString().intern()) {
+
+            IVoucherOrderService proxy = (IVoucherOrderService) AopContext.currentProxy();
+
+            //这里事务会失效，因为调用的是createVoucherOrder方法，拿到的是它的对象本身，而不是代理对象
+            //而事务想生效靠的是代理对象实现的，所以这里需要调用代理对象的createVoucherOrder方法
+            return proxy.createVoucherOrder(voucherId);
+        }
+    }
+
+
+    @Transactional
+    @Override
+    public Result createVoucherOrder(Long voucherId) {
+        //解决单个用户多次请求，导致库存多减问题  (无法解决多个用户高并发请求导致库存多减问题)
+        //mp默认多个条件连写就是and关系，但是与and(wp-wp{}不一样)
+        Long count = this.lambdaQuery()
+                .eq(VoucherOrder::getUserId, UserHolder.getUser().getId())
+                .eq(VoucherOrder::getVoucherId, voucherId)
+                .count();
+        if (count >= 1) {
+            return Result.fail("用户已购买过该优惠券");
+        }
+
+        //操作数据库，并判断是否更新成功
         boolean b = seckillVoucherService.lambdaUpdate().setSql("stock = stock - 1")
                 .eq(SeckillVoucher::getVoucherId, voucherId)
                 //.eq(SeckillVoucher::getStock, seckillVoucher.getStock())
-                .gt(SeckillVoucher::getStock,0)
+                .gt(SeckillVoucher::getStock, 0)
                 .update();
 
-        if(!b){
+        if (!b) {
             return Result.fail("库存不足,更新库存失败");
         }
 
         VoucherOrder voucherOrder = VoucherOrder.builder()
-                        .id(redisIdWorker.nextId("order"))
-                        .userId(UserHolder.getUser().getId())
-                        .voucherId(voucherId)
-                        .build();
+                //使用nextId生成全局唯一id
+                .id(redisIdWorker.nextId("order"))
+                .userId(UserHolder.getUser().getId())
+                .voucherId(voucherId)
+                .build();
         save(voucherOrder);
 
         return Result.ok(voucherOrder.getId());
