@@ -10,9 +10,12 @@ import com.hmdp.service.IVoucherOrderService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.service.IVoucherService;
 import com.hmdp.utils.RedisIdWorker;
+import com.hmdp.utils.SimpleRedisLock;
 import com.hmdp.utils.UserHolder;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.aop.framework.AopContext;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,6 +31,7 @@ import static cn.hutool.core.util.DesensitizedUtil.userId;
  * @author 虎哥
  * @since 2021-12-22
  */
+@Slf4j
 @Service
 public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrder> implements IVoucherOrderService {
 
@@ -35,6 +39,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private ISeckillVoucherService seckillVoucherService;
     @Autowired
     private RedisIdWorker redisIdWorker;
+    @Autowired
+    private StringRedisTemplate stringRedisTemplate;
 
     @Override
     public Result seckillVoucher(Long voucherId) {
@@ -49,17 +55,41 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             return Result.fail("库存不足");
         }
 
+/*
         Long userId = UserHolder.getUser().getId();
         //synchronized(obj) 锁的是对象实例的监视器（monitor），判断依据是对象引用（地址）是否相同
         //toString底层是new 出来一个对象，多次请求就会new出来值相同但是地址不一样的对象，这是不同的锁，上锁会失效
         //intern()函数会**把当前堆上这个 String 对象的引用，存入字符串池**，然后返回该引用。
         synchronized (userId.toString().intern()) {
 
+            log.info("用户{}正在下单", userId);
             IVoucherOrderService proxy = (IVoucherOrderService) AopContext.currentProxy();
 
             //这里事务会失效，因为调用的是createVoucherOrder方法，拿到的是它的对象本身，而不是代理对象
             //而事务想生效靠的是代理对象实现的，所以这里需要调用代理对象的createVoucherOrder方法
             return proxy.createVoucherOrder(voucherId);
+        }
+
+ **/
+
+        Long userId = UserHolder.getUser().getId();
+        SimpleRedisLock lock = new SimpleRedisLock("order"+userId,stringRedisTemplate);
+        boolean success = lock.tryLock(1200);
+        log.info("用户{}获取锁{}", userId, success);
+        if(!success){
+            return Result.fail("请勿重复下单");
+        }
+
+        try {
+            log.info("用户{}正在下单", userId);
+            IVoucherOrderService proxy = (IVoucherOrderService) AopContext.currentProxy();
+            return proxy.createVoucherOrder(voucherId);
+        }
+        catch (Exception e) {
+            return Result.fail("不允许重复下单");
+        }
+        finally {
+            lock.unLock();
         }
     }
 
@@ -67,7 +97,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Transactional
     @Override
     public Result createVoucherOrder(Long voucherId) {
-        //解决单个用户多次请求，导致库存多减问题  (无法解决多个用户高并发请求导致库存多减问题)
+        //解决单个用户多次请求，导致库存多减问题
         //mp默认多个条件连写就是and关系，但是与and(wp-wp{}不一样)
         Long count = this.lambdaQuery()
                 .eq(VoucherOrder::getUserId, UserHolder.getUser().getId())
@@ -81,6 +111,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         boolean b = seckillVoucherService.lambdaUpdate().setSql("stock = stock - 1")
                 .eq(SeckillVoucher::getVoucherId, voucherId)
                 //.eq(SeckillVoucher::getStock, seckillVoucher.getStock())
+                //这里判断库存是否大于0，解决多用户并发运行时，把库存多扣除问题
                 .gt(SeckillVoucher::getStock, 0)
                 .update();
 
@@ -94,6 +125,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 .userId(UserHolder.getUser().getId())
                 .voucherId(voucherId)
                 .build();
+        //保存订单
         save(voucherOrder);
 
         return Result.ok(voucherOrder.getId());

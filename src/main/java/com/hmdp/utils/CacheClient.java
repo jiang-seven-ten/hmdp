@@ -150,6 +150,9 @@ public class CacheClient {
     public boolean tryLock(String key){
         //相当于setNx命令
         Boolean b = stringRedisTemplate.opsForValue().setIfAbsent(key, "1", LOCK_SHOP_TTL, TimeUnit.SECONDS);
+        //防止 null 自动拆箱抛 NullPointerException，
+        // setIfAbsent 返回的是包装类型 Boolean，而不是基本类型 boolean，但我们返回的数据是boolean
+        //自动拆箱（Boolean → boolean）。如果 b 是 null，拆箱瞬间就会抛 NPE
         return BooleanUtil.isTrue(b);
     }
 
