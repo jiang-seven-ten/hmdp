@@ -13,6 +13,8 @@ import com.hmdp.utils.RedisIdWorker;
 import com.hmdp.utils.SimpleRedisLock;
 import com.hmdp.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
 import org.springframework.aop.framework.AopContext;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -20,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.concurrent.TimeUnit;
 
 import static cn.hutool.core.util.DesensitizedUtil.userId;
 
@@ -41,6 +44,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private RedisIdWorker redisIdWorker;
     @Autowired
     private StringRedisTemplate stringRedisTemplate;
+    @Autowired
+    private RedissonClient redissonClient;
 
     @Override
     public Result seckillVoucher(Long voucherId) {
@@ -72,8 +77,9 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
  **/
 
+/*
         Long userId = UserHolder.getUser().getId();
-        SimpleRedisLock lock = new SimpleRedisLock("order"+userId,stringRedisTemplate);
+        SimpleRedisLock lock = new SimpleRedisLock("order:"+userId,stringRedisTemplate);
         boolean success = lock.tryLock(1200);
         log.info("用户{}获取锁{}", userId, success);
         if(!success){
@@ -91,6 +97,30 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         finally {
             lock.unLock();
         }
+**/
+
+        Long userId = UserHolder.getUser().getId();
+
+        RLock lock = redissonClient.getLock("lock:order:" + userId);
+        boolean success = lock.tryLock();
+
+        log.info("用户{}获取锁{}", userId, success);
+        if(!success){
+            return Result.fail("请勿重复下单");
+        }
+
+        try {
+            log.info("用户{}正在下单，执行下单函数", userId);
+            IVoucherOrderService proxy = (IVoucherOrderService) AopContext.currentProxy();
+            return proxy.createVoucherOrder(voucherId);
+        }
+        catch (Exception e) {
+            return Result.fail("不允许重复下单");
+        }
+        finally {
+            //lock.unLock();
+            lock.unlock();
+        }
     }
 
 
@@ -104,6 +134,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 .eq(VoucherOrder::getVoucherId, voucherId)
                 .count();
         if (count >= 1) {
+            log.info("用户已购买过该优惠券");
             return Result.fail("用户已购买过该优惠券");
         }
 

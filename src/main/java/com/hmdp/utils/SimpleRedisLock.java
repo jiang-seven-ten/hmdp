@@ -51,14 +51,6 @@ public class SimpleRedisLock implements ILock{
         return BooleanUtil.isTrue(success);
     }
 
-    @Override
-    public void unLock() {
-        stringRedisTemplate.execute(
-                UNLOCK_SCRIPT,
-                Collections.singletonList(KEY_PREFIX+name),
-                ID_PREFIX+Thread.currentThread().getId());
-    }
-
 /*
     @Override
     public void unLock() {
@@ -69,5 +61,13 @@ public class SimpleRedisLock implements ILock{
         }
     }
 */
+    @Override
+    public void unLock() {
+        stringRedisTemplate.execute(
+                UNLOCK_SCRIPT,
+                Collections.singletonList(KEY_PREFIX+name),
+                ID_PREFIX+Thread.currentThread().getId());
+    }
+
 
 }
